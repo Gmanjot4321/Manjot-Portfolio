@@ -1,13 +1,28 @@
+import { sharp } from './pace.js';
 // One real day of buses. Each trip is a list of places along its road, one every 10 minutes, and the drawing slides between them.
 const bytes = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
 const VIEW = [-123.292, -122.545, 48.997, 49.402];            // west, east, south, north
-const RATIO = (VIEW[1] - VIEW[0]) * Math.cos(49.2 * Math.PI / 180) / (VIEW[3] - VIEW[2]);
 const SPEED = 7;                                               // minutes of the day per second
 const COLOUR = ['#ffc91f', '#ffffff', '#ff7657'];
 
 export function busMap({ box, canvas, tip, calm, onTime }) {
-  const g = canvas.getContext('2d'), base = document.createElement('canvas');
-  let roads, day, W = 0, H = 0, dpr = 1, t = 420, playing = false, seen = false, raf = 0, prev = 0, picked = -1, hover = -1, live = [], lastPoll = -1;
+  // the roads sit on their own canvas underneath and are drawn once; all the dots go to the graphics card in one go
+  const base = document.createElement('canvas'); base.setAttribute('aria-hidden', 'true'); canvas.before(base);
+  const gl = canvas.getContext('webgl', { antialias: false }), g = gl ? null : canvas.getContext('2d'); let U, spots = new Float32Array(4 * 1400);
+  function ready() {
+    const p = gl.createProgram(), add = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); gl.attachShader(p, o); };
+    add(gl.VERTEX_SHADER, 'attribute vec4 a;uniform vec3 box;varying vec3 v;void main(){v=vec3(a.zw,box.z);gl_Position=vec4(a.x/box.x*2.-1.,1.-a.y/box.y*2.,0.,1.);gl_PointSize=a.w*2.*box.z+2.;}');
+    add(gl.FRAGMENT_SHADER, 'precision mediump float;uniform vec3 c[4];varying vec3 v;void main(){float r=v.y*v.z,d=length(gl_PointCoord-.5)*(r*2.+2.),k=clamp(r-d+.5,0.,1.);vec3 o=v.x<.5?c[0]:v.x<1.5?c[1]:v.x<2.5?c[2]:c[3];gl_FragColor=vec4(o*k,k);}');
+    gl.linkProgram(p); gl.useProgram(p); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); const at = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); U = gl.getUniformLocation(p, 'box');
+    gl.uniform3fv(gl.getUniformLocation(p, 'c'), [...COLOUR, '#1b0f0c'].flatMap(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)));
+  }
+  if (gl) { ready(); canvas.addEventListener('webglcontextlost', e => e.preventDefault()); canvas.addEventListener('webglcontextrestored', () => { ready(); size(); draw(); }); }
+  function paint(m) { // spots holds x, y, colour and radius for every dot
+    if (gl) { gl.viewport(0, 0, canvas.width, canvas.height); gl.uniform3f(U, W, H, dpr); gl.clear(gl.COLOR_BUFFER_BIT); gl.bufferData(gl.ARRAY_BUFFER, spots.subarray(0, m * 4), gl.DYNAMIC_DRAW); gl.drawArrays(gl.POINTS, 0, m); return; }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); for (let q = 0; q < m; q++) { const o = q * 4; g.fillStyle = COLOUR[spots[o + 2]] || '#1b0f0c'; g.beginPath(); g.arc(spots[o], spots[o + 1], spots[o + 3], 0, 7); g.fill(); }
+  }
+  let roads, day, W = 0, H = 0, dpr = 1, t = 420, playing = false, seen = false, raf = 0, prev = 0, picked = -1, hover = -1, live = [], n = 0, lastPoll = -1, R = 2, later = 0;
   const cache = {};
 
   function readRoads(d) {
@@ -38,55 +53,59 @@ export function busMap({ box, canvas, tip, calm, onTime }) {
   }
 
   const poll = () => { const m = day.min; let a = 0, b = m.length - 1; while (a < b) { const c = (a + b + 1) >> 1; if (m[c] <= t) a = c; else b = c - 1; } return a; };
+  let PX = 0, PY = 0;
   function place(line, f) {
     const F = line.f; let a = 0, b = F.length - 1;
     while (a < b - 1) { const c = (a + b) >> 1; if (F[c] <= f) a = c; else b = c; }
     const k = F[b] > F[a] ? Math.max(0, Math.min(1, (f - F[a]) / (F[b] - F[a]))) : 0;
-    return [(line.x[a] + (line.x[b] - line.x[a]) * k) * W, (line.y[a] + (line.y[b] - line.y[a]) * k) * H];
+    PX = (line.x[a] + (line.x[b] - line.x[a]) * k) * W; PY = (line.y[a] + (line.y[b] - line.y[a]) * k) * H;
   }
+  const kind = late => late <= -1 ? 0 : late >= 1 ? 2 : 1;
   function draw() {
-    if (!day || !W) return;
-    const k = poll(), u = day.min[k + 1] ? Math.min(1, Math.max(0, (t - day.min[k]) / (day.min[k + 1] - day.min[k]))) : 0, r = Math.max(1.9, Math.min(3.4, W / 270));
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.drawImage(base, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    live = []; const heap = [[], [], []];
+    later = 0; if (!day || !W) return;
+    const k = poll(), u = day.min[k + 1] ? Math.min(1, Math.max(0, (t - day.min[k]) / (day.min[k + 1] - day.min[k]))) : 0;
+    n = 0;
     for (const i of day.out[k]) {
-      const j = k - day.start[i], a = day.first[i] + j, b = j + 1 < day.count[i] ? a + 1 : a;
-      const f = (day.dist[a] + (day.dist[b] - day.dist[a]) * u) / 4095, late = day.delay[a] / 6 + (day.delay[b] - day.delay[a]) / 6 * u, p = place(roads.lines[day.line[i]], f);
-      p.push(i, late); live.push(p); heap[late <= -1 ? 0 : late >= 1 ? 2 : 1].push(p);
+      const j = k - day.start[i], a = day.first[i] + j, b = j + 1 < day.count[i] ? a + 1 : a, p = live[n] ||= { x: 0, y: 0, i: 0, late: 0 };
+      place(roads.lines[day.line[i]], (day.dist[a] + (day.dist[b] - day.dist[a]) * u) / 4095); p.x = PX; p.y = PY; p.i = i; p.late = (day.delay[a] + (day.delay[b] - day.delay[a]) * u) / 6; n++;
     }
-    for (const c of [1, 0, 2]) { g.fillStyle = COLOUR[c]; g.beginPath(); for (const [x, y] of heap[c]) { g.moveTo(x + r, y); g.arc(x, y, r, 0, 7); } g.fill(); }
-    const id = picked >= 0 ? picked : hover, one = id >= 0 && live.find(p => p[2] === id);
+    if (spots.length < (n + 2) * 4) spots = new Float32Array((n + 200) * 4); let o = 0; const put = (x, y, c, r) => { spots[o++] = x; spots[o++] = y; spots[o++] = c; spots[o++] = r; };
+    for (const c of [1, 0, 2]) for (let q = 0; q < n; q++) { const p = live[q]; if (kind(p.late) === c) put(p.x, p.y, c, R); }
+    const id = picked >= 0 ? picked : hover; let one = null; if (id >= 0) for (let q = 0; q < n; q++) if (live[q].i === id) one = live[q];
     if (one) {
-      const [x, y, i, late] = one, m = Math.round(Math.abs(late)), right = x > W * .62;
-      g.fillStyle = COLOUR[late <= -1 ? 0 : late >= 1 ? 2 : 1]; g.beginPath(); g.arc(x, y, r * 2.4, 0, 7); g.fill(); g.lineWidth = 2.5; g.strokeStyle = '#1b0f0c'; g.stroke();
-      tip.hidden = false; tip.innerHTML = ''; const b = document.createElement('b'); b.textContent = roads.lines[day.line[i]].route; tip.append(b, Math.abs(late) < 1 ? 'on time' : `${m} min ${late < 0 ? 'early' : 'late'}`);
+      const { x, y, i, late } = one, m = Math.round(Math.abs(late)), right = x > W * .62, name = roads.lines[day.line[i]].route, how = Math.abs(late) < 1 ? 'on time' : `${m} min ${late < 0 ? 'early' : 'late'}`;
+      put(x, y, 3, R * 2.4 + 1.3); put(x, y, kind(late), R * 2.4 - 1.2);
+      if (tip.dataset.says !== name + how) { tip.dataset.says = name + how; const b = document.createElement('b'); b.textContent = name; tip.replaceChildren(b, how); } tip.hidden = false;
       tip.style.transform = `translate(${right ? x - 14 : x + 14}px,${y}px) translate(${right ? '-100%' : '0'},-50%)`;
-    } else { tip.hidden = true; if (picked >= 0) picked = -1; }
-    if (k !== lastPoll) { lastPoll = k; const n = day.n[k] || 1; onTime({ t, out: day.n[k], early: Math.round(day.early[k] / n * 100), late: Math.round(day.late[k] / n * 100) }); } else onTime({ t });
+    } else { if (!tip.hidden) tip.hidden = true; if (picked >= 0) picked = -1; }
+    paint(o / 4);
+    if (k !== lastPoll) { lastPoll = k; const all = day.n[k] || 1; onTime({ t, out: day.n[k], early: Math.round(day.early[k] / all * 100), late: Math.round(day.late[k] / all * 100) }); } else onTime({ t });
   }
+  const soon = () => { later ||= requestAnimationFrame(draw); };
   function size() {
-    W = box.clientWidth; H = Math.round(W / RATIO); if (!W) return; canvas.style.height = H + 'px'; dpr = Math.min(2, devicePixelRatio || 1);
-    for (const c of [canvas, base]) { c.width = W * dpr; c.height = H * dpr; }
+    W = box.clientWidth; H = box.clientHeight; if (!W) return; dpr = sharp(W, H, 2, 2.4e6);
+    for (const c of [canvas, base]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    R = Math.max(1.9, Math.min(3.4, W / 270));
     if (!roads?.lines) return;
     const b = base.getContext('2d'); b.scale(dpr, dpr); b.lineWidth = Math.max(1, W / 620); b.lineJoin = 'round'; b.strokeStyle = '#4766dc'; b.beginPath();
     for (const { x, y } of roads.lines) { b.moveTo(x[0] * W, y[0] * H); for (let i = 1; i < x.length; i++) b.lineTo(x[i] * W, y[i] * H); }
     b.stroke();
   }
-  const set = v => { t = Math.max(day.min[0], Math.min(day.min.at(-1), v)); draw(); };
+  const set = (v, now) => { t = Math.max(day.min[0], Math.min(day.min.at(-1), v)); now ? draw() : soon(); };
   function loop(now) {
     raf = 0; if (!playing || !seen || document.hidden) return;
+    raf = requestAnimationFrame(loop); if (prev && now - prev < 30) return; // buses move less than a pixel per frame, so 30 a second looks the same
     const dt = Math.min(.1, prev ? (now - prev) / 1000 : 0); prev = now;
-    if (day) { const end = day.min.at(-1); set(t >= end ? day.min[0] : t + dt * SPEED); }
-    raf = requestAnimationFrame(loop);
+    if (day) { const end = day.min.at(-1); set(t >= end ? day.min[0] : t + dt * SPEED, true); }
   }
   const go = () => { if (!raf) { prev = 0; raf = requestAnimationFrame(loop); } };
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) go(); }, { threshold: .15 }).observe(box);
   document.addEventListener('visibilitychange', go);
   new ResizeObserver(() => { if (box.clientWidth !== W) { size(); draw(); } }).observe(box);
 
-  const near = e => { const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; let best = e.pointerType === 'mouse' ? 14 : 26, id = -1; for (const p of live) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < best) { best = d; id = p[2]; } } return id; };
-  canvas.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; hover = near(e); canvas.style.cursor = hover >= 0 ? 'pointer' : ''; if (!playing) draw(); });
-  canvas.addEventListener('pointerleave', () => { hover = -1; if (!playing) draw(); });
+  const near = e => { const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; let best = e.pointerType === 'mouse' ? 14 : 26, id = -1; for (let q = 0; q < n; q++) { const p = live[q], d = Math.hypot(p.x - x, p.y - y); if (d < best) { best = d; id = p.i; } } return id; };
+  canvas.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; hover = near(e); canvas.style.cursor = hover >= 0 ? 'pointer' : ''; if (!playing) soon(); });
+  canvas.addEventListener('pointerleave', () => { hover = -1; if (!playing) soon(); });
   return {
     show, get time() { return t; }, set: v => day && set(v), get playing() { return playing; },
     play(v) { playing = v && !calm; if (playing) go(); },

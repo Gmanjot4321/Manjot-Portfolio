@@ -15,9 +15,9 @@ if (hasGL) import('./toys.js').then(m => m.toyBox($('#toys'), { onOpen: id => vi
 else poster();
 
 /* ---------- which section are we in: dock highlight and browser bar colour ---------- */
-const theme = $('meta[name=theme-color]'), dock = $('#dock'); let here = '';
+const theme = $('meta[name=theme-color]'), dock = $('#dock'); let here = '', was = '';
 gates(() => {
-  const a = current(); dock.style.setProperty('--go', through(a).toFixed(3)); window.box?.hold(!calm && scrollY > innerHeight * .34); if (a.id === here) return; here = a.id;
+  const a = current(), go = through(a).toFixed(2); if (go !== was) dock.style.setProperty('--go', was = go); window.box?.hold(!calm && scrollY > innerHeight * .34); if (a.id === here) return; here = a.id;
   theme.content = document.documentElement.style.background = a.sec.dataset.tint; for (const l of $$('a', dock)) l.toggleAttribute('aria-current', l.hash === '#' + here);
 });
 if (location.hash.length > 1) requestAnimationFrame(() => visit(location.hash.slice(1)));
@@ -41,8 +41,9 @@ dock.addEventListener('click', () => tick(6));
       play.textContent = 'Play again'; help.hidden = false; help.textContent = 'The full game has a second monster, Whisper. It’s blind, but it hears you if you sprint.';
     },
   };
-  const start = () => import('./hall.js').then(m => { game = m.hospital($('#hall'), ui); window.hall = game; }).catch(e => { console.warn(e); play.hidden = true; });
-  if (hasGL) { const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); start(); } }, { rootMargin: '700px' }); io.observe(hall); } else play.hidden = true;
+  const start = () => import('./hall.js').then(m => m.hospital($('#hall'), ui)).then(g => { game = window.hall = g; }).catch(e => { console.warn(e); play.hidden = true; });
+  // built in small pieces while nothing else is happening, or as soon as someone gets close to it
+  if (hasGL) { let made = false; const once = () => { if (made) return; made = true; io.disconnect(); start(); }, io = new IntersectionObserver(([e]) => { if (e.isIntersecting) once(); }, { rootMargin: '1600px' }); io.observe(hall); const calmly = () => { if (made) return; if (scrollY < 40 && window.box && !window.box.settled()) return setTimeout(calmly, 1200); (self.requestIdleCallback || setTimeout)(once); }; setTimeout(calmly, 6000); } else play.hidden = true;
   play.onclick = () => { if (!game) return; tick(12); hall.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }); hall.classList.add('playing'); hud.hidden = false; dock.classList.add('away'); game.begin(); sound('lights'); };
   $('#quit').onclick = () => game.stop();
   addEventListener('keydown', e => { if (e.key === 'Escape' && hall.classList.contains('playing')) game.stop(); });
@@ -54,9 +55,9 @@ dock.addEventListener('click', () => tick(6));
   document.documentElement.style.setProperty('--bus', `url("data:image/svg+xml,${encodeURIComponent(bus)}")`);
   const hour = $('#hour'), run = $('#run'), city = $('#city'), say = (id, v) => { $(id).textContent = v.toLocaleString('en-CA'); };
   const clock = t => { const m = Math.floor(t) % 1440, h = Math.floor(m / 60); return `${h % 12 || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-  const about = { normal: 'Thursday, November 19, 2026', worst: 'Wednesday, October 14, 2026', christmas: 'Friday, December 25, 2026' };
-  const map = busMap({ box: city, canvas: $('canvas', city), tip: $('#bustip'), calm, onTime({ t, out, early, late }) {
-    $('#clock').textContent = clock(t); if (document.activeElement !== hour || map.playing) hour.value = t;
+  let minute = -1; const about = { normal: 'Thursday, November 19, 2026', worst: 'Wednesday, October 14, 2026', christmas: 'Friday, December 25, 2026' };
+  const map = busMap({ box: city, canvas: $('canvas[role]', city), tip: $('#bustip'), calm, onTime({ t, out, early, late }) {
+    const m = Math.floor(t); if (m !== minute) { minute = m; $('#clock').textContent = clock(t); if (document.activeElement !== hour || map.playing) hour.value = m; }
     if (out !== undefined) { say('#out', out); say('#ne', early); say('#nl', late); hour.setAttribute('aria-valuetext', `${clock(t)}: ${out} buses, ${early} of every 100 early, ${late} late`); }
   } });
   const face = () => { $('path', run).setAttribute('d', map.playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M8 5l11 7-11 7z'); run.setAttribute('aria-label', map.playing ? 'Pause' : 'Play the day'); };
@@ -66,7 +67,7 @@ dock.addEventListener('click', () => tick(6));
   let last = 0; hour.addEventListener('input', () => { if (!held && map.playing) { map.play(false); face(); } map.set(+hour.value); const h = Math.floor(hour.value / 30); if (h !== last) { last = h; tick(5); } });
   run.addEventListener('click', () => { tick(12); sound('pop'); if (calm) { map.set(map.time + 60); return; } map.play(!map.playing); face(); });
   $('.routes').addEventListener('change', e => { tick(8); sound('ding'); pick(e.target.value); });
-  $('canvas', city).addEventListener('click', e => { if (map.pick(e)) { tick(10); sound('pop'); } });
+  $('canvas[role]', city).addEventListener('click', e => { if (map.pick(e)) { tick(10); sound('pop'); } });
   if (calm) run.hidden = true;
   const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); pick('normal').then(() => { map.play(true); face(); }); } }, { rootMargin: '900px' }); io.observe(city); face();
 }

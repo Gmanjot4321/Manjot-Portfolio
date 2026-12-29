@@ -1,8 +1,8 @@
 // The corridor is 32 screenshots from the game. Scrolling walks her down it, and the light follows your pointer.
-const N = 32, FX = 0.47;
+import { sharp } from './pace.js';
+const N = 32, FX = 0.47, KEEP = 7;
 export function lantern(el, calm, progress, awake) {
   const cv = el.querySelector('canvas'), gl = cv.getContext('webgl', { antialias: false, alpha: false }); if (!gl) return false;
-  const imgs = [];
   const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }, pr = gl.createProgram();
   gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}'));
   gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision highp float;varying vec2 v;uniform sampler2D t;uniform vec2 box,off,at;uniform float asp,power,time;
@@ -15,30 +15,52 @@ export function lantern(el, calm, progress, awake) {
   gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return false; gl.useProgram(pr);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const a = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); for (const [k, x] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, x);
   const U = Object.fromEntries(['box', 'off', 'at', 'asp', 'power', 'time'].map(n => [n, gl.getUniformLocation(pr, n)]));
-  let bx = 1, by = 1, ox = 0, oy = 0, shown = -1, want = 0, x = .4, y = .3, tx = .4, ty = .3, held = false, seen = true, raf = 0;
-  const load = i => imgs[i] ||= (() => { const m = new Image(); m.src = `walk/${String(i).padStart(2, '0')}.webp`; m.decode().then(() => { m.ok = true; if (i === 0) { fit(); start(); } }).catch(() => {}); return m; })();
-  function fit() {
-    const d = Math.min(devicePixelRatio, 2), W = el.clientWidth, H = el.clientHeight; cv.width = Math.min(W * d, 1900); cv.height = cv.width * H / W; gl.viewport(0, 0, cv.width, cv.height);
-    const ra = W / H, ri = 1910 / 925; bx = ra < ri ? ra / ri : 1; by = ra < ri ? 1 : ri / ra; ox = (1 - bx) * FX; oy = (1 - by) * .5; gl.uniform2f(U.box, bx, by); gl.uniform2f(U.off, ox, oy); gl.uniform1f(U.asp, ra); shown = -1;
+  let bx = 1, by = 1, ox = 0, oy = 0, shown = -1, want = 0, x = .4, y = .3, tx = .4, ty = .3, held = false, seen = true, raf = 0, drawn = 0, stepped = 0, sized = false;
+
+  // Pictures are unpacked away from the page and sent to the graphics card one per frame, a few ahead of where you are.
+  const files = [], pics = [], tex = []; let going = 0;
+  const file = i => files[i] ||= fetch(`walk/${String(i).padStart(2, '0')}.webp`).then(r => r.blob());
+  const open = b => self.createImageBitmap ? createImageBitmap(b) : new Promise((ok, no) => { const m = new Image(); m.src = URL.createObjectURL(b); m.decode().then(() => ok(m), no); });
+  function fetchOne(i) {
+    if (i < 0 || i >= N || pics[i] || tex[i] || going > 3) return; going++; pics[i] = 'coming';
+    file(i).then(open).then(m => { pics[i] = m; going--; start(); }, () => { pics[i] = null; files[i] = null; going--; });
   }
-  const scroll = () => { want = calm ? 0 : Math.round(progress() * (N - 1)); start(); };
+  function stock() {
+    const way = Math.sign(want - shown) || 1; fetchOne(want); for (let k = 1; k < KEEP; k++) { fetchOne(want + way * k); if (k < 4) fetchOne(want - way * k); }
+    for (let i = 0; i < N; i++) if (Math.abs(i - want) > KEEP + 1 && i !== shown) { if (tex[i]) { gl.deleteTexture(tex[i]); tex[i] = null; } if (pics[i] && pics[i] !== 'coming') { pics[i].close?.(); pics[i] = null; } }
+    let best = -1; for (let i = 0; i < N; i++) if (pics[i] && pics[i] !== 'coming' && (best < 0 || Math.abs(i - want) < Math.abs(best - want))) best = i;
+    if (best < 0) return false;
+    tex[best] = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex[best]); for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pics[best]); pics[best].close?.(); pics[best] = null; return true;
+  }
+  const next = () => { if (shown < 0) return tex[want] ? want : tex.findIndex(Boolean); const s = Math.sign(want - shown); for (let i = shown + s; s && i !== want + s; i += s) if (tex[i]) return i; return shown; }; // one picture at a time, like a flip book
+
+  function fit() {
+    const W = el.clientWidth, H = el.clientHeight, d = sharp(W, H, 2, 1.5e6); cv.width = Math.round(W * d); cv.height = Math.round(H * d); gl.viewport(0, 0, cv.width, cv.height);
+    const ra = W / H, ri = 1910 / 925; bx = ra < ri ? ra / ri : 1; by = ra < ri ? 1 : ri / ra; ox = (1 - bx) * FX; oy = (1 - by) * .5; gl.uniform2f(U.box, bx, by); gl.uniform2f(U.off, ox, oy); gl.uniform1f(U.asp, ra); sized = true; drawn = 0;
+  }
+  const scroll = () => { const w = calm ? 0 : Math.round(progress() * (N - 1)); if (w !== want) { want = w; start(); } };
   function frame(t) {
     raf = 0; if (!seen) return; if (!awake()) { setTimeout(start, 200); return; } // still hidden under the first screen
-    let i = shown < 0 ? want : shown + Math.sign(want - shown); while (i > 0 && !imgs[i]?.ok) i--; // step one picture at a time, like a flip book
-    if (imgs[i]?.ok && i !== shown && (frame.at === undefined || t - frame.at > 24 || shown < 0)) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, imgs[i]); shown = i; frame.at = t; if (!el.classList.contains('on')) { el.classList.add('on'); for (let k = 1; k < N; k++) load(k); } }
+    if (!sized) fit(); const more = stock(); let moved = false;
+    if (t - stepped > 24) { const i = next(); if (i >= 0 && i !== shown) { shown = i; stepped = t; moved = true; } }
     if (!held) { tx = (.375 - ox) / bx + Math.sin(t / 1900) * .012; ty = (.31 - oy) / by + Math.sin(t / 1300) * .01; } // resting place: the lantern in her hand
-    x += (tx - x) * .13; y += (ty - y) * .13;
-    const f = calm ? 1 : .93 + .05 * Math.sin(t / 97) * Math.sin(t / 61) + .02 * Math.sin(t / 23);
-    gl.uniform2f(U.at, x, y); gl.uniform1f(U.power, f); gl.uniform1f(U.time, calm ? 0 : (t % 1000) / 1000); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (!calm || held || shown !== want) start();
+    const quick = moved || held && Math.abs(tx - x) + Math.abs(ty - y) > .002;
+    if (shown >= 0 && (quick || t - drawn > 30)) { // the flicker alone doesn't need every frame
+      const k = 1 - Math.exp(-Math.min(80, t - drawn) / 115); drawn = t; x += (tx - x) * k; y += (ty - y) * k;
+      const f = calm ? 1 : .93 + .05 * Math.sin(t / 97) * Math.sin(t / 61) + .02 * Math.sin(t / 23);
+      gl.bindTexture(gl.TEXTURE_2D, tex[shown]); gl.uniform2f(U.at, x, y); gl.uniform1f(U.power, f); gl.uniform1f(U.time, calm ? 0 : (t % 1000) / 1000); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!el.classList.contains('on')) el.classList.add('on');
+    }
+    if (!calm || held || more || shown !== want) start();
   }
   function start() { if (!raf && seen) raf = requestAnimationFrame(frame); }
-  const move = e => { const r = cv.getBoundingClientRect(); tx = (e.clientX - r.left) / r.width; ty = (e.clientY - r.top) / r.height; held = true; start(); };
+  const move = e => { tx = e.offsetX / cv.clientWidth; ty = e.offsetY / cv.clientHeight; held = true; start(); };
   cv.addEventListener('pointermove', move); cv.addEventListener('pointerdown', move); cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') held = false; });
-  addEventListener('scroll', scroll, { passive: true }); new ResizeObserver(() => { if (imgs[0]?.ok) { fit(); start(); } }).observe(el);
+  addEventListener('scroll', scroll, { passive: true }); new ResizeObserver(() => { sized = false; start(); }).observe(el);
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; start(); }).observe(el);
-  cv.addEventListener('webglcontextlost', () => el.classList.remove('on'));
-  load(0); scroll(); return true;
+  cv.addEventListener('webglcontextlost', () => { seen = false; el.classList.remove('on'); });
+  const early = () => { if (!calm) for (let i = 0; i < N; i++) file(i).catch(() => { files[i] = null; }); }; // small files, fetched while the first screen is up
+  setTimeout(() => (self.requestIdleCallback || setTimeout)(early), 2500); scroll(); start(); return true;
 }

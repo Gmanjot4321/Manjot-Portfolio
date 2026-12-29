@@ -16,7 +16,7 @@ const DRAW = {
     const h = Math.min(H * .44, W * .8), w = h * 517 / 976, down = soft(part(p, 0, .3)), y = H * (-.5 + .5 * down) + H * .02, a = Math.sin(p * 22) * 9 * (1 - part(p, .25, .75)), D = Math.hypot(W, H);
     const cy = y + h * .62 + H * .24, out = part(p, .84, .87); let R = D * (1 - soft(part(p, .22, .74))) + h * .62; if (p > .56 && p < .59 || p > .66 && p < .675) R *= .8; if (p > .8) R *= 1 - part(p, .8, .86);
     const c = W / 2, far = H * 3; s.to.style.clipPath = R < 2 ? 'none' : `path(evenodd,"M0 0H${W}V${far}H0Z M${(c + R).toFixed(1)} ${cy.toFixed(1)}A${R.toFixed(1)} ${R.toFixed(1)} 0 1 0 ${(c - R).toFixed(1)} ${cy.toFixed(1)}A${R.toFixed(1)} ${R.toFixed(1)} 0 1 0 ${(c + R).toFixed(1)} ${cy.toFixed(1)}Z")`;
-    s.warm.style.background = `radial-gradient(circle ${px(Math.max(1, R * .92))} at ${px(W / 2)} ${px(cy)},rgba(255,214,120,.75),rgba(255,190,80,0))`; s.warm.style.opacity = part(p, .15, .6) * (1 - out);
+    s.warm.style.transform = `translate(${px(W / 2 - 500)},${px(cy - 500)}) scale(${(Math.max(1, R * .92) / 500).toFixed(4)})`; s.warm.style.opacity = part(p, .15, .6) * (1 - out);
     const i = s.img[0]; i.style.width = px(w); i.style.transform = `translate(${px(W / 2 - w / 2)},${px(y + H * .24)}) rotate(${a.toFixed(2)}deg)`; i.style.filter = `brightness(${(1 - out * .86).toFixed(2)})`; i.style.opacity = 1 - part(p, .9, 1);
   },
   bus(s, p, W, H) {
@@ -50,15 +50,16 @@ function stage(el, kind, under) {
 }
 function set(s, p) {
   if (p === s.at) return; for (const [c, n, buzz] of CUES[s.kind]) if (s.at >= 0 && s.at < c && p >= c) { sound(n); if (buzz) tick(buzz); }
-  DRAW[s.kind](s, p, s.el.clientWidth, s.el.clientHeight); s.at = p;
+  DRAW[s.kind](s, p, VW, VH); s.at = p;
 }
 
 /* ---------- sections ---------- */
-export const all = []; // { id, sec, slot, tail, T, p }
+export const all = []; // { id, sec, slot, tail, T, p, y }
+let VW = innerWidth, VH = innerHeight, DH = 0; // sizes are measured when the page changes shape, never while scrolling
 let raf = 0, dir = 1, lastY = scrollY, touching = false, idle = 0, ride = 0, busy = false;
-const raw = a => a.T ? clamp(-a.slot.getBoundingClientRect().top / a.T) : 1;
-export const landing = a => a.s ? a.slot.getBoundingClientRect().top + scrollY + a.T + 1 : 0;
-const start = a => a.slot.getBoundingClientRect().top + scrollY;
+const raw = (a, y = scrollY) => a.T ? clamp((y - a.y) / a.T) : 1;
+export const landing = a => a.s ? a.y + a.T + 1 : 0;
+const start = a => a.y;
 
 function show(a, p) {
   const st = a.s.el.style;
@@ -66,10 +67,11 @@ function show(a, p) {
   else if (p >= 1) { if (a.s.at > 0 && a.s.at < 1) set(a.s, 1); a.sec.style.clipPath = 'none'; st.display = 'none'; a.s.at = 1; }
   else { st.display = 'block'; set(a.s, p); }
 }
-let was = 0;
+let was = 0, moved = null;
 function run(now) {
+  const y = scrollY; moved?.();
   raf = 0; let more = false; const k = 1 - Math.exp(-Math.min(120, was ? now - was : 16) / 38); was = now; // same speed on slow and fast screens
-  for (const a of all) { if (!a.s) continue; const goal = raw(a), past = -a.slot.getBoundingClientRect().top > a.T + 40; if (goal === a.p) continue; a.p = past || Math.abs(goal - a.p) < .003 || (goal <= 0 && a.p < .02) ? goal : a.p + (goal - a.p) * k; show(a, a.p); if (a.p !== goal) more = true; }
+  for (const a of all) { if (!a.s) continue; const goal = raw(a, y), past = y - a.y > a.T + 40; if (goal === a.p) continue; a.p = past || Math.abs(goal - a.p) < .003 || (goal <= 0 && a.p < .02) ? goal : a.p + (goal - a.p) * k; show(a, a.p); if (a.p !== goal) more = true; }
   if (more) raf = requestAnimationFrame(run); else was = 0;
 }
 const snap = () => { for (const a of all) if (a.s) { a.p = raw(a); show(a, a.p); } };
@@ -83,20 +85,21 @@ function settle() { // never leave the page stuck halfway between two sections
 }
 
 export function gates(onMove) {
+  moved = onMove;
   for (const slot of document.querySelectorAll('.slot')) {
     const sec = slot.querySelector('section'), kind = slot.dataset.kind, a = { id: sec.id === 'hero' ? 'top' : sec.id, sec, slot, tail: slot.firstElementChild, T: 0, p: -1 };
     if (kind && !calm) { a.s = stage(document.body.appendChild(document.createElement('div')), kind, sec); a.s.el.classList.add('fx'); } all.push(a);
   }
-  if (calm) { addEventListener('scroll', onMove, { passive: true }); onMove(); return; }
-  const fit = () => { for (const a of all) { const H = a.tail.offsetHeight; a.tail.style.top = `calc(100svh - ${H}px)`; a.T = a.s ? H - a.sec.offsetHeight : 0; if (a.s) a.s.at = a.s.at < 0 ? -1 : a.s.at; } snap(); onMove(); };
-  const ro = new ResizeObserver(fit); for (const a of all) ro.observe(a.sec); addEventListener('resize', fit); fit();
-  addEventListener('scroll', () => { const y = scrollY; if (y !== lastY) dir = y > lastY ? 1 : -1; lastY = y; raf ||= requestAnimationFrame(run); onMove(); clearTimeout(idle); idle = setTimeout(settle, 140); }, { passive: true });
+  if (calm) { const go = () => { const y = scrollY; for (const a of all) a.y = a.slot.getBoundingClientRect().top + y; onMove(); }; addEventListener('scroll', go, { passive: true }); go(); return; }
+  const fit = () => { for (const a of all) { const H = a.tail.offsetHeight; a.tail.style.top = `calc(100svh - ${H}px)`; a.T = a.s ? H - a.sec.offsetHeight : 0; if (a.s) a.s.at = a.s.at < 0 ? -1 : a.s.at; } VW = document.documentElement.clientWidth; VH = innerHeight; DH = document.documentElement.scrollHeight; const y = scrollY; for (const a of all) a.y = a.slot.getBoundingClientRect().top + y; snap(); onMove(); };
+  const ro = new ResizeObserver(fit); for (const a of all) ro.observe(a.sec); addEventListener('resize', () => { if (document.documentElement.clientWidth === VW) { VH = innerHeight; return; } fit(); }); addEventListener('load', fit); fit(); // a phone's address bar sliding away only changes the height
+  addEventListener('scroll', () => { const y = scrollY; if (y !== lastY) dir = y > lastY ? 1 : -1; lastY = y; raf ||= requestAnimationFrame(run); clearTimeout(idle); idle = setTimeout(settle, 140); }, { passive: true });
   addEventListener('touchstart', () => { touching = true; stop(); }, { passive: true }); for (const t of ['touchend', 'touchcancel']) addEventListener(t, e => { touching = e.touches.length > 0; clearTimeout(idle); idle = setTimeout(settle, 160); }, { passive: true });
   addEventListener('wheel', stop, { passive: true }); addEventListener('keydown', e => { if (/^(Arrow|Page|Home|End| )/.test(e.key)) stop(); });
 }
 export const current = () => all.findLast(a => !a.s ? (a.T === 0 && (!calm || a.slot.getBoundingClientRect().top <= innerHeight * .45)) : raw(a) >= .5) || all[0];
 // how far through the current section we are, from 0 to 1
-export function along(a) { const n = all[all.indexOf(a) + 1], from = landing(a), to = n ? start(n) : document.documentElement.scrollHeight - innerHeight; return clamp((scrollY - from) / Math.max(1, to - from)); }
+export function along(a) { const n = all[all.indexOf(a) + 1], from = landing(a), to = n ? start(n) : (DH || document.documentElement.scrollHeight) - VH; return clamp((scrollY - from) / Math.max(1, to - from)); }
 
 // going to a section: if it is the next one, ride there, otherwise the same toy sweeps over the screen and lands on it
 export function visit(id, done) {

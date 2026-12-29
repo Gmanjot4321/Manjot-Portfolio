@@ -95,8 +95,8 @@ section{position:relative;overflow-x:clip}
 .finding{font-size:clamp(23px,2.1vw,34px);line-height:1.18;font-weight:750;letter-spacing:-.02em;margin-top:28px;max-width:20em;min-height:3.54em}
 .finding b{font-weight:880}.finding .e{color:var(--yellow)}.finding .l{color:#ff9d86}
 #translink .day{margin-top:-58px}#translink h2{font-size:clamp(54px,5.900vw,84px)}
-#city{position:relative;width:min(100%,calc((100svh - 290px)*1.206));margin-inline:auto}
-#city canvas{display:block;width:100%;touch-action:pan-y}
+#city{position:relative;aspect-ratio:1.2052;contain:size layout;width:min(100%,calc((100svh - 290px)*1.206));margin-inline:auto}
+#city canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
 #clock{position:absolute;right:0;top:4%;margin:0;font-size:clamp(28px,4.200vw,68px);line-height:1;font-weight:880;letter-spacing:-.035em;pointer-events:none}
 #bustip{position:absolute;left:0;top:0;margin:0;padding:8px 12px;border-radius:10px;background:var(--ink);color:#fff;font-size:15px;line-height:1.25;font-weight:600;white-space:nowrap;pointer-events:none}#bustip b{display:block;font-weight:800}
 #bustip[hidden]{display:none}
@@ -197,7 +197,7 @@ section{position:relative;overflow-x:clip}
 .slot:nth-child(2){z-index:2}.slot:nth-child(3){z-index:3}.slot:nth-child(4){z-index:4}.slot:nth-child(5){z-index:5}.slot:nth-child(6){z-index:6}
 .stage{position:fixed;inset:0;overflow:hidden;contain:strict;pointer-events:none}.stage.fx{z-index:15;display:none}
 .stage.cut{z-index:40;transition:opacity .2s}
-.stage>*{position:absolute;left:0;top:0;pointer-events:none}.stage .to,.stage .w,.stage .warm{inset:0;width:100%;height:100%}
+.stage>*{position:absolute;left:0;top:0;pointer-events:none}.stage .to,.stage .w{inset:0;width:100%;height:100%}.stage .warm{width:1000px;height:1000px;background:radial-gradient(circle closest-side,rgba(255,214,120,.75),rgba(255,190,80,0));will-change:transform}
 .stage img{max-width:none;height:auto;will-change:transform}
 .lantern .to{background:var(--night)}.lantern img{transform-origin:50% -30%}
 .bus .to{background:var(--blue)}.road{left:0;height:6px;background:#fff}

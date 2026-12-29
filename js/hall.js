@@ -1,14 +1,31 @@
 // A small version of Horror Hospital. Manny only moves while your light is off her.
 import * as THREE from 'three';
 import { tick, knock } from './feel.js';
+import { pace, sharp, breath } from './pace.js';
 
 const FAR = -15, NEAR = -1.7, START = 15, ADD = 6, HOLD = 1.5, CONE = 0.3;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function hospital(canvas, ui) {
+// Everything that never moves is joined into a few big shapes, so the graphics card gets a short list instead of a long one.
+function bake(root, skip) {
+  const sets = new Map(); root.updateMatrixWorld(true);
+  root.traverse(o => { if (!o.isMesh || skip.has(o)) return; const k = o.material.uuid + o.castShadow; (sets.get(k) || sets.set(k, []).get(k)).push(o); });
+  for (const list of sets.values()) {
+    if (list.length < 2) continue; const pos = [], nor = [], uv = [], idx = []; let base = 0;
+    for (const o of list) {
+      const g = o.geometry.clone().applyMatrix4(o.matrixWorld), n = g.attributes.position.count, i = g.index.array;
+      pos.push(g.attributes.position.array); nor.push(g.attributes.normal.array); uv.push(g.attributes.uv.array); idx.push(i, base); base += n; o.removeFromParent();
+    }
+    const join = (parts, T) => { const out = new T(parts.reduce((s, a) => s + a.length, 0)); let at = 0; for (const a of parts) { out.set(a, at); at += a.length; } return out; };
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(join(pos, Float32Array), 3)); g.setAttribute('normal', new THREE.BufferAttribute(join(nor, Float32Array), 3)); g.setAttribute('uv', new THREE.BufferAttribute(join(uv, Float32Array), 2));
+    const all = []; for (let k = 0; k < idx.length; k += 2) all.push(Uint32Array.from(idx[k], v => v + idx[k + 1])); g.setIndex(new THREE.BufferAttribute(join(all, Uint32Array), 1));
+    const m = new THREE.Mesh(g, list[0].material); m.castShadow = list[0].castShadow; m.receiveShadow = true; root.add(m);
+  }
+}
+
+export async function hospital(canvas, ui) {
   const R = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  R.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 700 ? 1.5 : 1.75));
-  R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
+  R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.shadowMap.autoUpdate = false;
   R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.25;
   const S = new THREE.Scene(); S.background = new THREE.Color('#070505'); S.fog = new THREE.FogExp2('#0a0706', 0.062);
   const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 60); cam.position.set(0, 1.58, 0.6);
@@ -32,11 +49,13 @@ export function hospital(canvas, ui) {
     c.strokeStyle = 'rgba(20,12,8,.55)'; for (let i = 0; i < 9; i++) { let x = rnd() * w, y = rnd() * h * 0.5; c.lineWidth = 0.6 + rnd() * 1.6; c.beginPath(); c.moveTo(x, y); for (let k = 0; k < 9; k++) c.lineTo(x += (rnd() - 0.5) * 46, y += rnd() * 34); c.stroke(); }
     for (let i = 0; i < 12; i++) { const x = rnd() * w, l = 60 + rnd() * 300, g = c.createLinearGradient(0, 0, 0, l); g.addColorStop(0, 'rgba(40,20,8,.34)'); g.addColorStop(1, 'rgba(40,20,8,0)'); c.fillStyle = g; c.fillRect(x, 0, 3 + rnd() * 22, l); }
   }, 6, 1);
+  await breath();
   const floorT = tex(512, 512, (c, w, h) => {
     for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const v = 96 + rnd() * 26; c.fillStyle = `rgb(${v},${v * 0.95},${v * 0.88})`; c.fillRect(x * 128, y * 128, 128, 128); }
     c.strokeStyle = '#2a2320'; c.lineWidth = 4; for (let i = 0; i <= 4; i++) { c.strokeRect(i * 128, -4, 0, h + 8); c.strokeRect(-4, i * 128, w + 8, 0); }
     grime(c, w, h, 260, 0.85);
   }, 2, 12);
+  await breath();
   const st = (o) => new THREE.MeshStandardMaterial(o);
   const put = (g, m, x, y, z, rx = 0, ry = 0, rz = 0, par = S) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = o.receiveShadow = true; par.add(o); return o; };
   const L = 26, Wd = 4.4, Ht = 3.1, wm = st({ map: wallT, roughness: 0.82 });
@@ -64,6 +83,8 @@ export function hospital(canvas, ui) {
   for (let i = 0; i < 3; i++) { const g = new THREE.Group(); g.position.set(-1.78, 0, -6.6 - i * 0.62); g.rotation.y = Math.PI / 2; S.add(g); put(B(0.54, 0.05, 0.48), teal, 0, 0.46, 0, 0, 0, 0, g); put(B(0.54, 0.56, 0.05), teal, 0, 0.78, -0.25, -0.16, 0, 0, g); put(C(0.02, 0.02, 0.46), steel, -0.22, 0.23, 0.16, 0, 0, 0, g); put(C(0.02, 0.02, 0.46), steel, 0.22, 0.23, 0.16, 0, 0, 0, g); }
   put(C(0.24, 0.2, 0.62, 20), dark, 1.85, 0.31, -4.9); put(B(0.9, 0.62, 0.03), st({ color: '#8f877a', roughness: 0.9 }), -2.17, 1.95, -8.2, 0, Math.PI / 2);
   for (let i = 0; i < 16; i++) put(new THREE.PlaneGeometry(0.21, 0.29), sheet, (rnd() - 0.5) * 3.4, 0.006 + i * 0.0006, -2.6 - rnd() * 16, -Math.PI / 2, 0, rnd() * 6).castShadow = false;
+
+  bake(S, new Set(tube)); await breath();
 
   /* Manny: an old wooden mannequin */
   const wood = st({ map: tex(256, 256, (c, w, h) => { c.fillStyle = '#80583a'; c.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { c.strokeStyle = `rgba(${rnd() < 0.5 ? '58,32,14' : '214,170,118'},${0.05 + rnd() * 0.2})`; c.lineWidth = 0.5 + rnd() * 2.5; const x = rnd() * w; c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x + 14, 90, x - 14, 170, x + 5, h); c.stroke(); } grime(c, w, h, 260, 0.94); }, 1, 1), roughness: 0.62 });
@@ -100,6 +121,8 @@ export function hospital(canvas, ui) {
   const fuses = spots.map(([x, y, z]) => { const g = new THREE.Group(); g.position.set(x, y, z); S.add(g); for (const s of [-0.13, 0.13]) put(C(0.062, 0.062, 0.09, 20), brass, 0, s, 0, 0, 0, 0, g); const core = put(C(0.05, 0.05, 0.2, 20), new THREE.MeshBasicMaterial({ color: '#ffd27a' }), 0, 0, 0, 0, 0, 0, g); core.castShadow = false; const l = new THREE.PointLight('#ffb23e', 0.9, 2.2, 1.8); l.position.z = 0.25; g.add(l); return { g, core, l, held: 0, got: false }; });
   const ringG = new THREE.RingGeometry(0.2, 0.235, 48, 1, 0, 0.001), ring = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ color: '#ffe9b8', side: THREE.DoubleSide, fog: false, depthTest: false })); ring.visible = false; S.add(ring);
 
+  await breath();
+
   /* the lantern light */
   const lamp = new THREE.SpotLight('#ffd49a', 95, 26, 0.4, 0.62, 1.35); lamp.position.set(0.32, 1.28, 0.7); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); lamp.shadow.bias = -0.0008; lamp.shadow.camera.near = 0.4; S.add(lamp, lamp.target);
   const spill = new THREE.PointLight('#ffb765', 1.5, 5, 1.6); spill.position.set(0.3, 1.2, 0); S.add(spill, new THREE.HemisphereLight('#5b6b7a', '#1a0d08', 0.34));
@@ -107,7 +130,9 @@ export function hospital(canvas, ui) {
   /* state */
   let W = 0, H = 0, live = false, playing = false, over = false, fuel = START, t0 = 0, z = -8.5, poseI = 0, hop = 0, saw = 0, jolt = 0, prev = 0, clock = 0;
   const aim = new THREE.Vector2(0.12, 0.02), soft = aim.clone(), ray = new THREE.Raycaster(), v = new THREE.Vector3(), dir = new THREE.Vector3(), to = new THREE.Vector3();
-  function size() { const r = canvas.getBoundingClientRect(); if (r.width === W && r.height === H) return; W = r.width; H = r.height; R.setSize(W, H, false); cam.aspect = W / H; cam.fov = W < H ? 74 : 58; if (W < H) cam.setViewOffset(W, H, 0, H * 0.13, W, H); else cam.clearViewOffset(); cam.updateProjectionMatrix(); }
+  let fine = 1; const crisp = () => { R.setPixelRatio(Math.max(.6, sharp(W, H, 1.5, 2.1e6) * fine)); R.setSize(W, H, false); R.shadowMap.needsUpdate = true; }, smooth = pace(k => { fine = k; crisp(); });
+  let fits = true; new ResizeObserver(() => { fits = false; }).observe(canvas);
+  function size() { if (fits) return; fits = true; const r = canvas.getBoundingClientRect(); if (!r.width || (r.width === W && r.height === H)) return; W = r.width; H = r.height; crisp(); cam.aspect = W / H; cam.fov = W < H ? 74 : 58; if (W < H) cam.setViewOffset(W, H, 0, H * 0.13, W, H); else cam.clearViewOffset(); cam.updateProjectionMatrix(); }
   const point = e => { const r = canvas.getBoundingClientRect(); aim.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); };
   canvas.addEventListener('pointermove', point); canvas.addEventListener('pointerdown', point);
   const lit = p => { to.copy(p).sub(lamp.position); return to.normalize().angleTo(dir) < CONE; };
@@ -149,10 +174,16 @@ export function hospital(canvas, ui) {
     }
     if (jolt > 0) { jolt -= dt; if (!calm) { cam.position.x = Math.sin(now / 17) * jolt * 0.06; cam.rotation.z = Math.sin(now / 23) * jolt * 0.05; } } else cam.position.x = 0;
   }
+  const cast = { x: 9, y: 9, z: 0, p: -1, on: new THREE.Vector3() };
   function frame(now) {
     requestAnimationFrame(frame); if (!live || document.hidden) { prev = 0; return; }
-    const dt = Math.min(0.05, prev ? (now - prev) / 1000 : 0.016); prev = now; size(); update(dt, now); R.render(S, cam);
+    smooth(now); if (!playing && prev && now - prev < 30 && aim.distanceToSquared(soft) < 1e-5) return; // half speed is enough while nobody is playing
+    const dt = Math.min(0.05, prev ? (now - prev) / 1000 : 0.016); prev = now; size(); update(dt, now);
+    // shadows are only redrawn when the light or Manny has moved
+    if (cast.z !== z || cast.p !== poseI || cast.on.distanceToSquared(lamp.target.position) > .0009 || fuses.some(f => f.g.visible !== f.was)) { cast.z = z; cast.p = poseI; cast.on.copy(lamp.target.position); for (const f of fuses) f.was = f.g.visible; R.shadowMap.needsUpdate = true; }
+    R.render(S, cam);
   }
-  pose(P[0]); new IntersectionObserver(([e]) => { live = e.isIntersecting; if (!live && playing) { playing = false; ui.end('left'); } }, { threshold: 0.05 }).observe(canvas); requestAnimationFrame(frame);
+  pose(P[0]); fits = false; size(); await breath(); try { await R.compileAsync(S, cam); } catch { /* it compiles on the first frame instead */ }
+  new IntersectionObserver(([e]) => { live = e.isIntersecting; if (!live && playing) { playing = false; ui.end('left'); } }, { threshold: 0.05 }).observe(canvas); requestAnimationFrame(frame);
   return { begin, stop() { playing = false; over = false; z = -8.5; ui.end('left'); }, aim: (x, y) => { aim.set(x, y); soft.copy(aim); }, debug: o => { if ('z' in o) { z = o.z; pose(z > -3.6 ? last : P[o.p ?? 1]); } } };
 }

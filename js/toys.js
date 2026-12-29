@@ -4,6 +4,7 @@ import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from '../vendor/RoundedBoxGeometry.js';
 import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 import { tick, knock } from './feel.js';
+import { pace, sharp } from './pace.js';
 
 const EM = 3;                       // world units per em for the letters
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -12,7 +13,6 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z), hit3 = V(0, 0, 0);
 export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
   const letters = await (await fetch('data/letters.json')).json();
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 700 ? 1.75 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -27,7 +27,7 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
   const sun = new THREE.DirectionalLight('#fff3e2', 3.1);
   sun.position.set(-7, 13, 9);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const fineShadow = innerWidth < 700 ? 1024 : 2048; sun.shadow.mapSize.set(fineShadow, fineShadow);
   sun.shadow.radius = 7; sun.shadow.blurSamples = 16; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 9, bottom: -5, near: 1, far: 40 });
   scene.add(sun, new THREE.HemisphereLight('#ffffff', '#ff8a6a', 0.95));
@@ -192,11 +192,13 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
   /* ---------- layout for any screen shape ---------- */
   let W = 0, H = 0, halfW = 6, tall = false, began = 0, dirty = 4;
   const wake = () => { dirty = Math.max(dirty, 40); };
+  let fine = 1; const crisp = () => { renderer.setPixelRatio(Math.max(.75, sharp(W, H, W < 700 ? 1.75 : 2, 3.6e6) * fine)); renderer.setSize(W, H, false); };
+  const smooth = pace(k => { fine = k; crisp(); const n = k < .7 ? 1024 : fineShadow; if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; } });
   function layout() {
     const r = canvas.parentElement.getBoundingClientRect();
     if (!r.width || (r.width === W && r.height === H)) return;
     const first = !W, was = tall; W = r.width; H = r.height;
-    renderer.setSize(W, H, false);
+    crisp();
     const asp = W / H; tall = asp < 0.86;
     const rows = tall ? ['MAN', 'JOT'] : ['MANJOT'], gap = 0.1;
     let i = 0, widest = 0;
@@ -301,7 +303,8 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* touch may already be released */ }
     canvas.style.cursor = 'grabbing'; tick(9); wake();
   });
-  canvas.addEventListener('pointermove', e => {
+  let late = null; canvas.addEventListener('pointermove', e => { if (!late) requestAnimationFrame(() => { const e = late; late = null; follow(e); }); late = e; }); // a mouse can report ten times per frame, once is enough
+  function follow(e) {
     const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
     if (grab) {
       grab.moved += Math.hypot(dx, dy); const r = canvas.getBoundingClientRect();
@@ -312,7 +315,7 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
     const h = pick(e), t = h?.t || null;
     if (t !== over) { if (t?.kind === 'letter' && !still) flick(t, h.p, dx * 0.09, dy * 0.09, 0.3); over = t; }
     canvas.style.cursor = t?.kind === 'toy' ? 'grab' : ''; label(t?.kind === 'toy' && !t.stand && e.pointerType === 'mouse' ? t : null);
-  });
+  }
   const release = e => {
     if (!grab) return; const g = grab, b = g.t.body; grab = null;
     world.removeConstraint(g.c); b.angularDamping = 0.22; b.linearDamping = 0.08; b.allowSleep = true; canvas.style.cursor = '';
@@ -322,12 +325,12 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
   canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release); canvas.addEventListener('lostpointercapture', release);
   canvas.addEventListener('pointerleave', () => { over = null; label(null); });
 
-  const named = things.filter(t => t.stand).map(t => { const b = document.createElement('span'); b.className = 'toytag'; b.textContent = t.label; tags.append(b); return { t, b }; });
+  const named = things.filter(t => t.stand).map(t => { const b = document.createElement('span'); b.className = 'toytag'; b.textContent = t.label; tags.append(b); return { t, b, w: 0 }; }); document.fonts?.ready.then(() => { for (const n of named) n.w = 0; });
   const SHORT = { translink: 'Buses', horror: 'Horror game', geosass: 'GeoSass', teck: 'Work' };
   function names() {
-    const put = named.map(({ t, b }) => {
-      const s = tall ? SHORT[t.id] : t.label; if (b.textContent !== s) b.textContent = s;
-      hit3.copy(t.o.position); hit3.y += (t.id === 'translink' ? .82 : 1.14) * t.size; hit3.project(cam); const w = b.offsetWidth / 2 + 6;
+    const put = named.map(n => {
+      const { t, b } = n, s = tall ? SHORT[t.id] : t.label; if (n.s !== s) { b.textContent = n.s = s; n.w = 0; } n.w ||= b.offsetWidth;
+      hit3.copy(t.o.position); hit3.y += (t.id === 'translink' ? .82 : 1.14) * t.size; hit3.project(cam); const w = n.w / 2 + 6;
       return { b, w, x: Math.max(w, Math.min(W - w, (hit3.x + 1) / 2 * W)), y: (1 - hit3.y) / 2 * H };
     }).sort((p, q) => q.y - p.y);
     put.forEach((p, i) => { for (let n = 0; n < 3; n++) for (const q of put.slice(0, i)) if (Math.abs(p.x - q.x) < p.w + q.w - 6 && Math.abs(p.y - q.y) < 34) p.y = q.y - 35; p.b.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%)`; p.b.style.opacity = began > .9 || still ? 1 : 0; });
@@ -350,13 +353,14 @@ export async function toyBox(canvas, { onOpen, tip, intro, tags }) {
     const dt = Math.min(0.05, prev ? (now - prev) / 1000 : 1 / 60); prev = now;
     const busy = grab || began < 6 || things.some(t => t.kind === 'toy' ? t.body.sleepState !== 2 : t.body.velocity.lengthSquared() > 0.0004 || t.body.angularVelocity.lengthSquared() > 0.0004);
     if (busy) dirty = Math.max(dirty, 3);
-    if (dirty <= 0) return; dirty--;
+    if (dirty <= 0) return; dirty--; smooth(now);
     step(dt);
     for (const t of things) { t.o.position.copy(t.body.position); t.o.quaternion.copy(t.body.quaternion); }
     glow.material.opacity = 0.75 + Math.sin(now / 90) * 0.05 + Math.sin(now / 37) * 0.04;
     if (tagged) place(); names();
     renderer.render(scene, cam);
   }
+  try { await renderer.compileAsync(scene, cam); } catch { /* it compiles on the first frame instead */ }
   requestAnimationFrame(frame);
 
   return {
