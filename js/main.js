@@ -1,5 +1,6 @@
 import { tick, sound } from './feel.js';
 import { gates, visit, current, along as through } from './gates.js';
+import { busMap } from './busmap.js';
 import { lantern } from './lantern.js';
 import { picture, clues } from './scene.js';
 
@@ -47,32 +48,27 @@ dock.addEventListener('click', () => tick(6));
   addEventListener('keydown', e => { if (e.key === 'Escape' && hall.classList.contains('playing')) game.stop(); });
 }
 
-/* ---------- 100 buses ---------- */
+/* ---------- a day of buses ---------- */
 {
-  const box = $('#hundred'), hour = $('#hour'), cols = 22;
   const bus = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 64"><path d="M4 14Q4 6 12 6H86q8 0 10 8l4 20v16H4z" fill="#ffc91f"/><path d="M4 40h96v10H4z" fill="#fff"/><path d="M10 13h14v15H10zM28 13h14v15H28zM46 13h14v15H46z" fill="#1b0f0c"/><path d="M64 13h12v33H64z" fill="#1b0f0c"/><path d="M80 13h7q3 0 4 4l3 13H80z" fill="#1b0f0c"/><circle cx="26" cy="51" r="10" fill="#1b0f0c"/><circle cx="26" cy="51" r="4" fill="#fff"/><circle cx="80" cy="51" r="10" fill="#1b0f0c"/><circle cx="80" cy="51" r="4" fill="#fff"/></svg>`;
   document.documentElement.style.setProperty('--bus', `url("data:image/svg+xml,${encodeURIComponent(bus)}")`);
-  fetch('data/arrivals.json').then(r => r.json()).then(d => {
-    const names = { all: 'All four', 321: '321', 351: '351', 364: '364', 531: '531' };
-    $('.routes').innerHTML = ['all', '321', '351', '364', '531'].map((k, i) => `<label><input type="radio" name="route" id="r${k}" value="${k}"${i ? '' : ' checked'}><span>${names[k]}</span></label>`).join('');
-    const blocks = Array.from({ length: 100 }, () => box.appendChild(document.createElement('i')));
-    box.append(Object.assign(document.createElement('s')));
-    const marks = [[0, '9 min early'], [4, '5 early'], [9, 'On time'], [14, '5 late'], [21, '12 late']].map(([c, t]) => { const u = document.createElement('u'); u.textContent = t; u.c = c; box.append(u); return u; });
-    let route = 'all';
-    const clock = h => h === 0 ? 'Midnight' : h === 12 ? 'Noon' : (h % 12) + (h < 12 ? ' AM' : ' PM');
-    function draw() {
-      const W = box.clientWidth, H = box.clientHeight, cw = W / cols, gap = Math.max(1.5, cw * 0.1), h = Math.min(cw * 0.6, H / 33), row = d.routes[route][+hour.value];
-      let n = 0, e = 0, l = 0;
-      row.forEach((count, c) => { for (let k = 0; k < count; k++) { const b = blocks[n]; b.style.width = (cw - gap) + 'px'; b.style.height = (h - 2) + 'px'; b.style.transform = `translate(${(c * cw + gap / 2).toFixed(1)}px,${(-k * h).toFixed(1)}px)`; b.style.transitionDelay = (n * 1.4) + 'ms'; b.className = c < 8 ? 'e' : c > 9 ? 'l' : ''; n++; } if (c < 8) e += count; if (c > 9) l += count; });
-      for (const u of marks) { u.hidden = W < 560 && (u.c === 4 || u.c === 14); u.style.left = ((u.c === 9 ? 9 : u.c + 0.5) * cw) + 'px'; if (!u.c) { u.style.left = 0; u.style.transform = 'none'; } if (u.c === 21) { u.style.left = 'auto'; u.style.right = 0; u.style.transform = 'none'; } }
-      const t = clock(d.hours[+hour.value]); $('#when').textContent = t === 'Noon' || t === 'Midnight' ? `At ${t.toLowerCase()}` : `Around ${t}`; $('#ne').textContent = e; $('#nl').textContent = l;
-      hour.setAttribute('aria-valuetext', `${t}: ${e} early, ${l} late`);
-    }
-    hour.addEventListener('input', () => { tick(5); draw(); });
-    $('.routes').addEventListener('change', e => { route = e.target.value; tick(8); draw(); });
-    $('#source').textContent = `Each block is one arrival out of 100. Early and late mean by a minute or more, going by the last live update before the bus reached the stop. This is from ${d.arrivals.toLocaleString('en-CA')} arrivals on routes 321, 351, 364 and 531 between July 7 and September 6, 2026.`;
-    const ro = new ResizeObserver(draw); ro.observe(box); draw();
-  }).catch(e => console.warn(e));
+  const hour = $('#hour'), run = $('#run'), city = $('#city'), say = (id, v) => { $(id).textContent = v.toLocaleString('en-CA'); };
+  const clock = t => { const m = Math.floor(t) % 1440, h = Math.floor(m / 60); return `${h % 12 || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+  const about = { normal: 'Thursday, November 19, 2026', worst: 'Wednesday, October 14, 2026', christmas: 'Friday, December 25, 2026' };
+  const map = busMap({ box: city, canvas: $('canvas', city), tip: $('#bustip'), calm, onTime({ t, out, early, late }) {
+    $('#clock').textContent = clock(t); if (document.activeElement !== hour || map.playing) hour.value = t;
+    if (out !== undefined) { say('#out', out); say('#ne', early); say('#nl', late); hour.setAttribute('aria-valuetext', `${clock(t)}: ${out} buses, ${early} of every 100 early, ${late} late`); }
+  } });
+  const face = () => { $('path', run).setAttribute('d', map.playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M8 5l11 7-11 7z'); run.setAttribute('aria-label', map.playing ? 'Pause' : 'Play the day'); };
+  const pick = key => { $('#about-day').textContent = about[key]; return map.show(key).catch(e => { console.warn(e); $('#about-day').textContent = 'The map didn’t load. Refresh the page to try again.'; }); };
+  let held = false; const hold = () => { if (map.playing) { held = true; map.play(false); } }, let_go = () => { if (held) { held = false; map.play(true); } };
+  hour.addEventListener('pointerdown', hold); for (const e of ['pointerup', 'pointercancel', 'blur']) hour.addEventListener(e, let_go);
+  let last = 0; hour.addEventListener('input', () => { if (!held && map.playing) { map.play(false); face(); } map.set(+hour.value); const h = Math.floor(hour.value / 30); if (h !== last) { last = h; tick(5); } });
+  run.addEventListener('click', () => { tick(12); sound('pop'); if (calm) { map.set(map.time + 60); return; } map.play(!map.playing); face(); });
+  $('.routes').addEventListener('change', e => { tick(8); sound('ding'); pick(e.target.value); });
+  $('canvas', city).addEventListener('click', e => { if (map.pick(e)) { tick(10); sound('pop'); } });
+  if (calm) run.hidden = true;
+  const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); pick('normal').then(() => { map.play(true); face(); }); } }, { rootMargin: '900px' }); io.observe(city); face();
 }
 {
   const out = $('#count'); let raf;

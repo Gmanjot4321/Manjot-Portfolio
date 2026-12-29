@@ -95,16 +95,20 @@
 <div class="slot" data-kind="bus"><div class="tail">
 <section id="translink" data-tint="#1238c8">
   <div class="wrap">
-    <h2>TransLink Tracker</h2>
     <div class="day"><div>
-    <p class="lead">For two months I recorded how early or late the buses were on four routes around Surrey. Drag the bus to change the time of day.</p>
-    <div class="routes" role="radiogroup" aria-label="Bus route"></div>
-    <p class="finding" aria-live="polite"><span id="when">Around 8 AM</span>, <b class="e" id="ne">47</b> of every 100 arrivals were early and <b class="l" id="nl">23</b> were late.</p>
+    <h2>TransLink Tracker</h2>
+    <p class="lead">I track how early or late every bus in Metro Vancouver is. Drag the yellow bus to see a real day.</p>
+    <div class="routes" role="radiogroup" aria-label="Which day">
+      <label><input type="radio" name="day" value="normal" checked><span>Normal day</span></label>
+      <label><input type="radio" name="day" value="worst"><span>Worst day</span></label>
+      <label><input type="radio" name="day" value="christmas"><span>Christmas</span></label>
+    </div>
+    <p class="finding"><b id="out">844</b> buses were out. <b class="e" id="ne">26</b> of every 100 were early and <b class="l" id="nl">35</b> were late.</p>
+    <p class="small" id="about-day"></p>
     </div><div>
-    <div id="hundred" aria-hidden="true"></div>
-    <div class="line"><input type="range" id="hour" min="0" max="19" step="1" value="3" aria-label="Hour of the day"></div>
+    <div id="city"><canvas role="img" aria-label="Map of Metro Vancouver with a dot for every bus. Yellow dots are early, white are on time and orange are late."></canvas><p id="clock" aria-hidden="true">7:00 AM</p><p id="bustip" hidden></p></div>
+    <div class="line"><button id="run" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button><input type="range" id="hour" min="245" max="1670" step="1" value="420" aria-label="Time of day"></div>
     </div></div>
-    <p class="small" id="source"></p>
   </div>
   <div class="wrap two view" data-in="ding">
     <div class="key">
@@ -113,12 +117,13 @@
       <label class="switch"><input type="checkbox" id="datekey"><i></i><span>Count each day separately</span></label>
     </div>
     <div>
-      <p>I had five million rows of data, and after I removed the repeats only 68,000 arrivals were left. TransLink uses the same trip IDs every day, so my code thought a month of buses were copies of each other. Once I counted each day separately it came to 645,147.</p>
+      <p>I started with four routes around Surrey. I had five million rows of data, and after I removed the repeats only 68,000 arrivals were left. TransLink uses the same trip IDs every day, so my code thought a month of buses were copies of each other. Once I counted each day separately it came to 645,147.</p>
       <p>I had also left the times in UTC, so for a while I thought the morning was the afternoon.</p>
-      <p>Later I moved it to all 239 bus routes, with a new reading every 10 minutes saved to a Turso database. It’s written in Python and uses GitHub Actions to collect the data.</p>
+      <p>Now it follows all 239 bus routes and saves every reading to a Turso database. It’s written in Python and uses GitHub Actions to collect the data.</p>
       <p class="row"><a class="btn ghost" href="https://github.com/Gmanjot4321/TransLink">Code on GitHub</a></p>
     </div>
   </div>
+  <div class="wrap" style="padding-block:0"><p class="small" id="source">Each bus is drawn at its next stop, and a few trips that didn’t match a route map are left out. Early and late mean by a minute or more. Route and arrival data used in this product or service is provided by permission of TransLink. TransLink assumes no responsibility for the accuracy or currency of the Data used in this product or service.</p></div>
   <div class="wrap end"><a class="next" href="#geosass" data-cut="pin"><span>Next</span><b>GeoSass</b><img src="toys/pin.webp" alt="" loading="lazy"></a></div>
 </section>
 </div></div>
